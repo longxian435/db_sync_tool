@@ -1,7 +1,7 @@
 """MySQL 适配器（基于 PyMySQL）。"""
+from __future__ import annotations
 
-
-from typing import Any, Callable, Dict, Iterator, List, Sequence, Tuple, Union
+from typing import Any, Callable, Iterator, Sequence
 
 from .base import AdapterError, BaseAdapter, TargetColumn
 
@@ -67,14 +67,14 @@ class MySQLAdapter(BaseAdapter):
         return "`" + name.replace("`", "``") + "`"
 
     # ------------------------------------------------------------------ 元数据
-    def list_tables(self, schema: Union[str, None] = None) -> List[str]:
+    def list_tables(self, schema: str | None = None) -> list[str]:
         db = schema or self._database
         _, rows = self.query(
             "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s", (db,)
         )
         return [r[0] for r in rows]
 
-    def get_columns(self, table: str, schema: Union[str, None] = None) -> List[TargetColumn]:
+    def get_columns(self, table: str, schema: str | None = None) -> list[TargetColumn]:
         db = schema or self._database
         _, rows = self.query(
             "SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA, DATA_TYPE "
@@ -102,7 +102,7 @@ class MySQLAdapter(BaseAdapter):
             )
         return out
 
-    def get_unique_keys(self, table: str, schema: Union[str, None] = None) -> List[List[str]]:
+    def get_unique_keys(self, table: str, schema: str | None = None) -> list[list[str]]:
         db = schema or self._database
         _, rows = self.query(
             "SELECT INDEX_NAME, COLUMN_NAME FROM information_schema.STATISTICS "
@@ -110,7 +110,7 @@ class MySQLAdapter(BaseAdapter):
             "ORDER BY INDEX_NAME, SEQ_IN_INDEX",
             (db, table),
         )
-        keys: Dict[str, List[str]] = {}
+        keys: dict[str, list[str]] = {}
         for index_name, column in rows:
             keys.setdefault(index_name, []).append(column)
         return list(keys.values())
@@ -119,7 +119,7 @@ class MySQLAdapter(BaseAdapter):
         _, rows = self.query("SELECT NOW()")
         return rows[0][0]
 
-    def table_exists(self, table: str, schema: Union[str, None] = None) -> bool:
+    def table_exists(self, table: str, schema: str | None = None) -> bool:
         db = schema or self._database
         _, rows = self.query(
             "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s",
@@ -128,7 +128,7 @@ class MySQLAdapter(BaseAdapter):
         return bool(rows)
 
     # ------------------------------------------------------------------ 查询 / 执行
-    def query(self, sql: str, params: Union[Sequence[Any], None] = None) -> Tuple[List[str], List[tuple]]:
+    def query(self, sql: str, params: Sequence[Any] | None = None) -> tuple[list[str], list[tuple]]:
         with self.reconnect_guard():
             cur = self._conn().cursor()
             try:
@@ -139,14 +139,14 @@ class MySQLAdapter(BaseAdapter):
                 cur.close()
 
     def execute(
-        self, sql: str, params: Union[Sequence[Any], None] = None, *, commit: bool = True, auto_reconnect: bool = True
+        self, sql: str, params: Sequence[Any] | None = None, *, commit: bool = True, auto_reconnect: bool = True
     ) -> int:
         if auto_reconnect:
             with self.reconnect_guard():
                 return self._execute_raw(sql, params, commit)
         return self._execute_raw(sql, params, commit)
 
-    def _execute_raw(self, sql: str, params: Union[Sequence[Any], None], commit: bool) -> int:
+    def _execute_raw(self, sql: str, params: Sequence[Any] | None, commit: bool) -> int:
         conn = self._conn()
         cur = conn.cursor()
         try:
@@ -172,7 +172,7 @@ class MySQLAdapter(BaseAdapter):
         except Exception:  # noqa: BLE001
             pass
 
-    def fetch_page(self, sql: str, params: Union[Sequence[Any], None]) -> List[tuple]:
+    def fetch_page(self, sql: str, params: Sequence[Any] | None) -> list[tuple]:
         with self.reconnect_guard():
             cur = self._conn().cursor()
             try:
@@ -184,9 +184,9 @@ class MySQLAdapter(BaseAdapter):
     def stream_batches(
         self,
         sql_builder: Callable[[Callable[[int], str]], str],
-        params: Union[Sequence[Any], None],
+        params: Sequence[Any] | None,
         batch_size: int,
-    ) -> Iterator[List[tuple]]:
+    ) -> Iterator[list[tuple]]:
         import pymysql.cursors
 
         with self.reconnect_guard():
@@ -219,8 +219,8 @@ class MySQLAdapter(BaseAdapter):
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
         key_columns: Sequence[str],
-        update_columns: Union[Sequence[str], None],
-    ) -> Tuple[str, List[Any]]:
+        update_columns: Sequence[str] | None,
+    ) -> tuple[str, list[Any]]:
         col_sql = ", ".join(self.quote_ident(c) for c in columns)
         row_ph = "(" + ", ".join(["%s"] * len(columns)) + ")"
         values_sql = ", ".join([row_ph] * len(rows))
@@ -241,7 +241,7 @@ class MySQLAdapter(BaseAdapter):
             # 没有可更新的列时，用“键列赋值为自身”保证冲突时不报错也不改数据
             k = self.quote_ident(key_columns[0])
             sql += f" ON DUPLICATE KEY UPDATE {k} = {k}"
-        flat: List[Any] = []
+        flat: list[Any] = []
         for row in rows:
             flat.extend(row)
         return sql, flat
@@ -251,12 +251,12 @@ class MySQLAdapter(BaseAdapter):
         table: str,
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
-    ) -> Tuple[str, List[Any]]:
+    ) -> tuple[str, list[Any]]:
         col_sql = ", ".join(self.quote_ident(c) for c in columns)
         row_ph = "(" + ", ".join(["%s"] * len(columns)) + ")"
         values_sql = ", ".join([row_ph] * len(rows))
         sql = f"INSERT INTO {self.quote_ident(table)} ({col_sql}) VALUES {values_sql}"
-        flat: List[Any] = []
+        flat: list[Any] = []
         for row in rows:
             flat.extend(row)
         return sql, flat
@@ -293,7 +293,7 @@ class MySQLAdapter(BaseAdapter):
 
     def read_checkpoint(
         self, checkpoint_table: str, task_key: str, pk_columns: Sequence[str]
-    ) -> Union[Tuple[List[Any], int, Any], None]:
+    ) -> tuple[list[Any], int, Any] | None:
         if not self.table_exists(checkpoint_table):
             return None
         names = [f"pk_{i + 1}" for i in range(len(pk_columns))]
@@ -360,8 +360,8 @@ class MySQLAdapter(BaseAdapter):
         task_key: str,
         target_table: str,
         error_msg: str,
-        rows_json: Union[str, None],
-        pk_desc: Union[str, None],
+        rows_json: str | None,
+        pk_desc: str | None,
         row_count: int,
     ) -> None:
         sql = (

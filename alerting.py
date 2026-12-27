@@ -1,12 +1,11 @@
 """邮件告警模块（SMTP，支持 SSL / STARTTLS）。"""
-
+from __future__ import annotations
 
 import logging
 import smtplib
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
-from typing import List, Union
 
 logger = logging.getLogger("db_sync_tool.alert")
 
@@ -21,12 +20,12 @@ class AlertConfig:
     username: str = ""
     password: str = ""
     sender: str = ""
-    recipients: List[str] = field(default_factory=list)
+    recipients: list[str] = field(default_factory=list)
     subject_prefix: str = "[DB Sync]"
     timeout: int = 30
 
     @classmethod
-    def from_dict(cls, data: Union[dict, None]) -> "AlertConfig":
+    def from_dict(cls, data: dict | None) -> "AlertConfig":
         data = data or {}
         email = data.get("email", data)  # 兼容 alert.email.* 或 alert.* 两种写法
         recipients = email.get("recipients", email.get("to", []))
@@ -91,7 +90,7 @@ class EmailAlerter:
             return False
 
 
-def notify_failure(alerter: Union[EmailAlerter, None], task_desc: str, error: str, context: Union[dict, None] = None) -> bool:
+def notify_failure(alerter: EmailAlerter | None, task_desc: str, error: str, context: dict | None = None) -> bool:
     if alerter is None or not alerter.enabled:
         return False
     lines = [f"数据库同步任务失败", "", f"任务: {task_desc}", f"错误: {error}", ""]
@@ -100,7 +99,7 @@ def notify_failure(alerter: Union[EmailAlerter, None], task_desc: str, error: st
     return alerter.send(f"同步失败 - {task_desc}", "\n".join(lines))
 
 
-def notify_success(alerter: Union[EmailAlerter, None], task_desc: str, summary: dict) -> bool:
+def notify_success(alerter: EmailAlerter | None, task_desc: str, summary: dict) -> bool:
     if alerter is None or not alerter.enabled:
         return False
     lines = ["数据库同步任务成功", "", f"任务: {task_desc}", ""]

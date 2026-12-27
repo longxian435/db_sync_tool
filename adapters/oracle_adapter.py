@@ -2,10 +2,10 @@
 
 支持 Oracle 12.1+（Thin 模式）；11g 需设置 config.thick=true 并使用 Thick 模式。
 """
-
+from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, Callable, Dict, Iterator, List, Sequence, Tuple, Union
+from typing import Any, Callable, Iterator, Sequence
 
 from .base import AdapterError, BaseAdapter, TargetColumn
 
@@ -148,7 +148,7 @@ class OracleAdapter(BaseAdapter):
             pass
         return (self.config.get("owner") or self.config.get("schema") or self.config.get("user") or "").upper()
 
-    def _owner(self, schema: Union[str, None] = None) -> str:
+    def _owner(self, schema: str | None = None) -> str:
         return (schema or self.config.get("owner") or self.effective_schema()).upper()
 
     @staticmethod
@@ -173,14 +173,14 @@ class OracleAdapter(BaseAdapter):
         return value
 
     # ------------------------------------------------------------------ 元数据
-    def list_tables(self, schema: Union[str, None] = None) -> List[str]:
+    def list_tables(self, schema: str | None = None) -> list[str]:
         owner = self._owner(schema)
         _, rows = self.query(
             "SELECT table_name FROM all_tables WHERE owner = :1", (owner,)
         )
         return [r[0] for r in rows]
 
-    def get_columns(self, table: str, schema: Union[str, None] = None) -> List[TargetColumn]:
+    def get_columns(self, table: str, schema: str | None = None) -> list[TargetColumn]:
         owner = self._owner(schema)
         name = table.rpartition(".")[2].upper()
         _, rows = self.query(
@@ -206,7 +206,7 @@ class OracleAdapter(BaseAdapter):
             )
         return out
 
-    def get_unique_keys(self, table: str, schema: Union[str, None] = None) -> List[List[str]]:
+    def get_unique_keys(self, table: str, schema: str | None = None) -> list[list[str]]:
         owner = self._owner(schema)
         name = table.rpartition(".")[2].upper()
         _, rows = self.query(
@@ -217,7 +217,7 @@ class OracleAdapter(BaseAdapter):
             "ORDER BY cons.constraint_name, cols.position",
             (owner, name),
         )
-        keys: Dict[str, List[str]] = {}
+        keys: dict[str, list[str]] = {}
         for name, col in rows:
             keys.setdefault(name, []).append(col)
         return list(keys.values())
@@ -227,7 +227,7 @@ class OracleAdapter(BaseAdapter):
         return self._row_to_native(rows[0][0])
 
     # ------------------------------------------------------------------ 查询 / 执行
-    def query(self, sql: str, params: Union[Sequence[Any], None] = None) -> Tuple[List[str], List[tuple]]:
+    def query(self, sql: str, params: Sequence[Any] | None = None) -> tuple[list[str], list[tuple]]:
         with self.reconnect_guard():
             conn = self._conn()
             cur = conn.cursor()
@@ -243,14 +243,14 @@ class OracleAdapter(BaseAdapter):
                 cur.close()
 
     def execute(
-        self, sql: str, params: Union[Sequence[Any], None] = None, *, commit: bool = True, auto_reconnect: bool = True
+        self, sql: str, params: Sequence[Any] | None = None, *, commit: bool = True, auto_reconnect: bool = True
     ) -> int:
         if auto_reconnect:
             with self.reconnect_guard():
                 return self._execute_raw(sql, params, commit)
         return self._execute_raw(sql, params, commit)
 
-    def _execute_raw(self, sql: str, params: Union[Sequence[Any], None], commit: bool) -> int:
+    def _execute_raw(self, sql: str, params: Sequence[Any] | None, commit: bool) -> int:
         conn = self._conn()
         cur = conn.cursor()
         try:
@@ -277,7 +277,7 @@ class OracleAdapter(BaseAdapter):
         except Exception:  # noqa: BLE001
             pass
 
-    def fetch_page(self, sql: str, params: Union[Sequence[Any], None]) -> List[tuple]:
+    def fetch_page(self, sql: str, params: Sequence[Any] | None) -> list[tuple]:
         # 分页 SQL 已由调用方通过 limit_sql 加上 FETCH FIRST n ROWS ONLY
         _, rows = self.query(sql, params)
         return rows
@@ -285,9 +285,9 @@ class OracleAdapter(BaseAdapter):
     def stream_batches(
         self,
         sql_builder: Callable[[Callable[[int], str]], str],
-        params: Union[Sequence[Any], None],
+        params: Sequence[Any] | None,
         batch_size: int,
-    ) -> Iterator[List[tuple]]:
+    ) -> Iterator[list[tuple]]:
         """普通游标 + arraysize 分批 fetchmany（Oracle 无需服务端命名游标即可流式拉取）。
 
         - fetch_lobs=False：LOB 以定位器返回，在 fetch 下一批之前转成字符串/字节；
@@ -332,8 +332,8 @@ class OracleAdapter(BaseAdapter):
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
         key_columns: Sequence[str],
-        update_columns: Union[Sequence[str], None],
-    ) -> Tuple[str, List[Any]]:
+        update_columns: Sequence[str] | None,
+    ) -> tuple[str, list[Any]]:
         """MERGE INTO ... USING (SELECT ... FROM DUAL UNION ALL ...) 实现多行 upsert。"""
         col_list = list(columns)
         key_set = {c.upper() for c in key_columns}
@@ -343,8 +343,8 @@ class OracleAdapter(BaseAdapter):
         update_cols = [c for c in update_cols if c.upper() not in key_set]
 
         src_alias, tgt_alias = "_s", "_t"
-        select_parts: List[str] = []
-        flat: List[Any] = []
+        select_parts: list[str] = []
+        flat: list[Any] = []
         idx = 1
         for r_idx, row in enumerate(rows):
             if r_idx == 0:
@@ -385,7 +385,7 @@ class OracleAdapter(BaseAdapter):
         table: str,
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
-    ) -> Tuple[str, List[Any]]:
+    ) -> tuple[str, list[Any]]:
         col_sql = ", ".join(self.quote_ident(c) for c in columns)
         row_ph = "(" + ", ".join(["%s"] * len(columns)) + ")"
         values_sql = ", ".join([row_ph] * len(rows))
@@ -422,7 +422,7 @@ class OracleAdapter(BaseAdapter):
 
     def read_checkpoint(
         self, checkpoint_table: str, task_key: str, pk_columns: Sequence[str]
-    ) -> Union[Tuple[List[Any], int, Any], None]:
+    ) -> tuple[list[Any], int, Any] | None:
         names = [f"PK_{i + 1}" for i in range(len(pk_columns))]
         cols = ", ".join(self.quote_ident(n) for n in names)
         try:
@@ -496,8 +496,8 @@ class OracleAdapter(BaseAdapter):
         task_key: str,
         target_table: str,
         error_msg: str,
-        rows_json: Union[str, None],
-        pk_desc: Union[str, None],
+        rows_json: str | None,
+        pk_desc: str | None,
         row_count: int,
     ) -> None:
         sql = (

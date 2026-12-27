@@ -1,5 +1,5 @@
 """PostgreSQL 适配器（基于 psycopg2）。"""
-
+from __future__ import annotations
 
 import base64
 import datetime as _dt
@@ -7,7 +7,7 @@ import decimal
 import json
 import logging
 import re
-from typing import Any, Callable, Dict, Iterator, List, Sequence, Tuple, Union
+from typing import Any, Callable, Iterator, Sequence
 
 from .base import AdapterError, BaseAdapter, TargetColumn
 
@@ -147,13 +147,13 @@ class PGAdapter(BaseAdapter):
         return table
 
     # ------------------------------------------------------------------ 元数据
-    def list_tables(self, schema: Union[str, None] = None) -> List[str]:
+    def list_tables(self, schema: str | None = None) -> list[str]:
         _, rows = self.query(
             "SELECT table_name FROM information_schema.tables WHERE table_schema = %s", (schema or self._schema,)
         )
         return [r[0] for r in rows]
 
-    def get_columns(self, table: str, schema: Union[str, None] = None) -> List[TargetColumn]:
+    def get_columns(self, table: str, schema: str | None = None) -> list[TargetColumn]:
         _, rows = self.query(
             "SELECT column_name, is_nullable, column_default, data_type, is_identity, is_generated "
             "FROM information_schema.columns WHERE table_schema = %s AND table_name = %s "
@@ -178,7 +178,7 @@ class PGAdapter(BaseAdapter):
             )
         return out
 
-    def get_unique_keys(self, table: str, schema: Union[str, None] = None) -> List[List[str]]:
+    def get_unique_keys(self, table: str, schema: str | None = None) -> list[list[str]]:
         """主键 + 唯一约束/唯一索引（由普通列组成，不含表达式索引）。"""
         _, rows = self.query(
             "SELECT i.relname AS index_name, a.attname AS column_name, array_position(ix.indkey, a.attnum) AS pos "
@@ -191,7 +191,7 @@ class PGAdapter(BaseAdapter):
             "ORDER BY i.relname, pos",
             (schema or self._schema, table),
         )
-        keys: Dict[str, List[str]] = {}
+        keys: dict[str, list[str]] = {}
         for index_name, column, _pos in rows:
             keys.setdefault(index_name, []).append(column)
         return list(keys.values())
@@ -201,7 +201,7 @@ class PGAdapter(BaseAdapter):
         _, rows = self.query("SELECT LOCALTIMESTAMP")
         return rows[0][0]
 
-    def table_exists(self, table: str, schema: Union[str, None] = None) -> bool:
+    def table_exists(self, table: str, schema: str | None = None) -> bool:
         _, rows = self.query(
             "SELECT 1 FROM information_schema.tables WHERE table_schema = %s AND table_name = %s",
             (schema or self._schema, table),
@@ -209,7 +209,7 @@ class PGAdapter(BaseAdapter):
         return bool(rows)
 
     # ------------------------------------------------------------------ 查询 / 执行
-    def query(self, sql: str, params: Union[Sequence[Any], None] = None) -> Tuple[List[str], List[tuple]]:
+    def query(self, sql: str, params: Sequence[Any] | None = None) -> tuple[list[str], list[tuple]]:
         with self.reconnect_guard():
             conn = self._conn()
             cur = conn.cursor()
@@ -229,14 +229,14 @@ class PGAdapter(BaseAdapter):
                 cur.close()
 
     def execute(
-        self, sql: str, params: Union[Sequence[Any], None] = None, *, commit: bool = True, auto_reconnect: bool = True
+        self, sql: str, params: Sequence[Any] | None = None, *, commit: bool = True, auto_reconnect: bool = True
     ) -> int:
         if auto_reconnect:
             with self.reconnect_guard():
                 return self._execute_raw(sql, params, commit)
         return self._execute_raw(sql, params, commit)
 
-    def _execute_raw(self, sql: str, params: Union[Sequence[Any], None], commit: bool) -> int:
+    def _execute_raw(self, sql: str, params: Sequence[Any] | None, commit: bool) -> int:
         conn = self._conn()
         cur = conn.cursor()
         try:
@@ -263,7 +263,7 @@ class PGAdapter(BaseAdapter):
         except Exception:  # noqa: BLE001
             pass
 
-    def fetch_page(self, sql: str, params: Union[Sequence[Any], None]) -> List[tuple]:
+    def fetch_page(self, sql: str, params: Sequence[Any] | None) -> list[tuple]:
         with self.reconnect_guard():
             conn = self._conn()
             cur = conn.cursor()
@@ -284,9 +284,9 @@ class PGAdapter(BaseAdapter):
     def stream_batches(
         self,
         sql_builder: Callable[[Callable[[int], str]], str],
-        params: Union[Sequence[Any], None],
+        params: Sequence[Any] | None,
         batch_size: int,
-    ) -> Iterator[List[tuple]]:
+    ) -> Iterator[list[tuple]]:
         """使用服务端游标（带名称的游标）分批拉取。"""
         import psycopg2
 
@@ -322,8 +322,8 @@ class PGAdapter(BaseAdapter):
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
         key_columns: Sequence[str],
-        update_columns: Union[Sequence[str], None],
-    ) -> Tuple[str, List[Any]]:
+        update_columns: Sequence[str] | None,
+    ) -> tuple[str, list[Any]]:
         col_sql = ", ".join(self.quote_ident(c) for c in columns)
         row_ph = "(" + ", ".join(["%s"] * len(columns)) + ")"
         values_sql = ", ".join([row_ph] * len(rows))
@@ -338,7 +338,7 @@ class PGAdapter(BaseAdapter):
             sql += f" ON CONFLICT ({', '.join(self.quote_ident(k) for k in key_columns)}) DO UPDATE SET {assignments}"
         else:
             sql += f" ON CONFLICT ({', '.join(self.quote_ident(k) for k in key_columns)}) DO NOTHING"
-        flat: List[Any] = []
+        flat: list[Any] = []
         for row in rows:
             flat.extend(row)
         return sql, flat
@@ -348,12 +348,12 @@ class PGAdapter(BaseAdapter):
         table: str,
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
-    ) -> Tuple[str, List[Any]]:
+    ) -> tuple[str, list[Any]]:
         col_sql = ", ".join(self.quote_ident(c) for c in columns)
         row_ph = "(" + ", ".join(["%s"] * len(columns)) + ")"
         values_sql = ", ".join([row_ph] * len(rows))
         sql = f"INSERT INTO {self._qualified(table)} ({col_sql}) VALUES {values_sql}"
-        flat: List[Any] = []
+        flat: list[Any] = []
         for row in rows:
             flat.extend(row)
         return sql, flat
@@ -379,7 +379,7 @@ class PGAdapter(BaseAdapter):
 
     def read_checkpoint(
         self, checkpoint_table: str, task_key: str, pk_columns: Sequence[str]
-    ) -> Union[Tuple[List[Any], int, Any], None]:
+    ) -> tuple[list[Any], int, Any] | None:
         if not self.table_exists(checkpoint_table):
             return None
         names = [f"pk_{i + 1}" for i in range(len(pk_columns))]
@@ -447,8 +447,8 @@ class PGAdapter(BaseAdapter):
         task_key: str,
         target_table: str,
         error_msg: str,
-        rows_json: Union[str, None],
-        pk_desc: Union[str, None],
+        rows_json: str | None,
+        pk_desc: str | None,
         row_count: int,
     ) -> None:
         sql = (

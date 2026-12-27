@@ -10,12 +10,12 @@
 
 “目标端”只要求 MySQL / PostgreSQL（需要 upsert 能力）；Oracle 作为源端（也实现了写入接口以备扩展）。
 """
-
+from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, List, Sequence, Tuple, Union
+from typing import Any, Callable, Iterator, Sequence
 
 
 class SyncError(Exception):
@@ -70,21 +70,20 @@ class BaseAdapter(ABC):
 
     @contextmanager
     def reconnect_guard(self, label: str = "") -> Iterator[None]:
-        """连接断开类错误时自动重连一次，然后原样上抛由上层重试。
+        """连接断开类错误时自动重连一次并重放操作。
 
-        - 只重连“断连 / 超时”这类瞬时错误；业务错误（如数据不合法）原样抛出；
-        - contextmanager 捕获异常后不能再 yield（否则任何 Python 版本都会报
-          RuntimeError: generator didn't stop after throw()），故重连后 re-raise，
-          写入路径由引擎的整批重试兜底。
+        - 只重试“断连 / 超时”这类瞬时错误；
+        - 业务错误（如数据不合法）原样抛出，不做无意义重试。
         """
         try:
             yield
+            return
         except Exception as exc:  # noqa: BLE001 - 驱动异常类型各异，按特征判断
             if not self.is_connection_error(exc):
                 raise
             self.close()
             self.connect()
-            raise
+        yield
 
     @staticmethod
     def is_connection_error(exc: BaseException) -> bool:
@@ -120,15 +119,15 @@ class BaseAdapter(ABC):
 
     # ------------------------------------------------------------------ 元数据
     @abstractmethod
-    def list_tables(self, schema: Union[str, None] = None) -> List[str]:
+    def list_tables(self, schema: str | None = None) -> list[str]:
         """列出库中已有的表名。"""
 
     @abstractmethod
-    def get_columns(self, table: str, schema: Union[str, None] = None) -> List[TargetColumn]:
+    def get_columns(self, table: str, schema: str | None = None) -> list[TargetColumn]:
         """读取表的列定义（按列顺序）。"""
 
     @abstractmethod
-    def get_unique_keys(self, table: str, schema: Union[str, None] = None) -> List[List[str]]:
+    def get_unique_keys(self, table: str, schema: str | None = None) -> list[list[str]]:
         """读取表上的唯一约束/唯一索引/主键（每项为列名列表）。"""
 
     @abstractmethod
@@ -137,12 +136,12 @@ class BaseAdapter(ABC):
 
     # ------------------------------------------------------------------ 查询
     @abstractmethod
-    def query(self, sql: str, params: Union[Sequence[Any], None] = None) -> Tuple[List[str], List[tuple]]:
+    def query(self, sql: str, params: Sequence[Any] | None = None) -> tuple[list[str], list[tuple]]:
         """执行 SELECT，返回 (列名, 行)。"""
 
     @abstractmethod
     def execute(
-        self, sql: str, params: Union[Sequence[Any], None] = None, *, commit: bool = True, auto_reconnect: bool = True
+        self, sql: str, params: Sequence[Any] | None = None, *, commit: bool = True, auto_reconnect: bool = True
     ) -> int:
         """执行单条写语句，返回受影响行数。
 
@@ -159,16 +158,16 @@ class BaseAdapter(ABC):
         """回滚当前事务（连接已断时忽略错误）。"""
 
     @abstractmethod
-    def fetch_page(self, sql: str, params: Union[Sequence[Any], None]) -> List[tuple]:
+    def fetch_page(self, sql: str, params: Sequence[Any] | None) -> list[tuple]:
         """执行一条“已带行数限制”的分页查询并取回本页全部行。"""
 
     @abstractmethod
     def stream_batches(
         self,
         sql_builder: Callable[[Callable[[int], str]], str],
-        params: Union[Sequence[Any], None],
+        params: Sequence[Any] | None,
         batch_size: int,
-    ) -> Iterator[List[tuple]]:
+    ) -> Iterator[list[tuple]]:
         """用服务端游标（不把千万行一次性读入内存）逐批产出数据行。
 
         sql_builder(ph) 接收“占位符生成函数” ph(index)->str（index 从 1 开始）并返回完整 SQL，
@@ -183,8 +182,8 @@ class BaseAdapter(ABC):
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
         key_columns: Sequence[str],
-        update_columns: Union[Sequence[str], None],
-    ) -> Tuple[str, List[Any]]:
+        update_columns: Sequence[str] | None,
+    ) -> tuple[str, list[Any]]:
         """生成多行 upsert 语句及扁平参数列表。
 
         key_columns: 冲突检测的唯一键列；update_columns: 冲突时要更新的列（None = 除键外全部列）。
@@ -196,7 +195,7 @@ class BaseAdapter(ABC):
         table: str,
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
-    ) -> Tuple[str, List[Any]]:
+    ) -> tuple[str, list[Any]]:
         """生成多行 INSERT 语句及扁平参数列表。"""
 
     def upsert_batch(
@@ -205,7 +204,7 @@ class BaseAdapter(ABC):
         columns: Sequence[str],
         rows: Sequence[Sequence[Any]],
         key_columns: Sequence[str],
-        update_columns: Union[Sequence[str], None] = None,
+        update_columns: Sequence[str] | None = None,
     ) -> int:
         if not rows:
             return 0
@@ -229,11 +228,11 @@ class BaseAdapter(ABC):
 
     def split_rows(
         self, rows: Sequence[Sequence[Any]], column_count: int
-    ) -> Iterator[List[Sequence[Any]]]:
+    ) -> Iterator[list[Sequence[Any]]]:
         """按数据库上限（单语句最大行数 + 估算字节数）把一批行拆成若干条可执行的写语句。"""
         max_rows = max(1, self.max_rows_per_statement(column_count))
         size_limit = int(self.config.get("max_batch_sql_bytes", 8 * 1024 * 1024))
-        chunk: List[Sequence[Any]] = []
+        chunk: list[Sequence[Any]] = []
         est = 0
         for row in rows:
             row_size = 160 + 110 * column_count
@@ -258,7 +257,7 @@ class BaseAdapter(ABC):
     @abstractmethod
     def read_checkpoint(
         self, checkpoint_table: str, task_key: str, pk_columns: Sequence[str]
-    ) -> Union[Tuple[List[Any], int, Any], None]:
+    ) -> tuple[list[Any], int, Any] | None:
         """读取上次成功的断点：(最后一行的主键值列表, 已同步行数, 当时的 run_dt)；没有则返回 None。"""
 
     @abstractmethod
@@ -293,8 +292,8 @@ class BaseAdapter(ABC):
         task_key: str,
         target_table: str,
         error_msg: str,
-        rows_json: Union[str, None],
-        pk_desc: Union[str, None],
+        rows_json: str | None,
+        pk_desc: str | None,
         row_count: int,
     ) -> None:
         """写入一条错误记录（错误行 JSON 或整批样本 + 错误信息）。"""

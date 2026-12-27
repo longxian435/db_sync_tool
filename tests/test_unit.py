@@ -86,7 +86,7 @@ def _conn(t="mysql"):
 
 def test_single_task_config_with_mapping_and_extras():
     raw = {
-        "source": {**_conn("oracle"), "service_name": "ORCL"},  # 3.7 兼容：不用 dict | dict（3.9+）
+        "source": _conn("oracle") | {"service_name": "ORCL"},
         "target": _conn("mysql"),
         "sync": {
             "table": "ORG_INFO", "org_code": "1001", "primary_key": "ID", "where": "ORG_CODE = ${org_code}",
@@ -133,7 +133,7 @@ def test_validation_errors():
     with pytest.raises(ConfigError):
         resolve_tasks(normalize_config(bad, env={}))
     # target 不支持 oracle
-    bad2 = {**base, "target": {**_conn("oracle"), "service_name": "X"}}  # 3.7 兼容：不用 dict | dict（3.9+）
+    bad2 = {**base, "target": _conn("oracle") | {"service_name": "X"}}
     with pytest.raises(ConfigError):
         resolve_tasks(normalize_config(bad2, env={}))
     # replace 需要 replace_where 或 truncate

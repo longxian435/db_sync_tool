@@ -43,13 +43,13 @@
 变量引用 ``${VAR}``（取环境变量）在加载时统一展开，密码不落盘。
 SQL 条件里的 ``${org_code}`` 等任务变量会被编译成**绑定参数**（不是字符串拼接）。
 """
-
+from __future__ import annotations
 
 import copy
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any
 
 import yaml
 
@@ -58,7 +58,7 @@ _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 SOURCE_TYPES = ("oracle", "mysql", "postgresql", "postgres", "pg")
 TARGET_TYPES = ("mysql", "postgresql", "postgres", "pg")  # 目标端需要 upsert 写入能力
 
-DEFAULT_SYNC: Dict[str, Any] = {
+DEFAULT_SYNC: dict[str, Any] = {
     "batch_size": 5000,
     "mode": "upsert",              # insert | upsert | replace
     "primary_key": None,           # 业务主键（单列或列表）：分页游标 + 断点 + upsert 冲突键
@@ -104,14 +104,14 @@ class ConfigError(ValueError):
 _TEMPLATE_KEYS = {"where", "where_template", "filters", "replace_where"}
 
 
-def expand_env(value: Any, env: Union[Dict[str, str], None] = None) -> Any:
+def expand_env(value: Any, env: dict[str, str] | None = None) -> Any:
     """递归展开 ${VAR} / ${VAR:-默认值}（SQL 条件模板字段除外）。
 
     错误信息只报变量名，绝不打印变量值（值通常是密码）。
     """
     env = os.environ if env is None else env
 
-    def _sub(match) -> str:  # 3.7 兼容：不加 re.Match 注解（re.Match 是 3.8+ 才有的属性）
+    def _sub(match: re.Match) -> str:
         name, default = match.group(1), match.group(2)
         if name in env and env[name] != "":
             return env[name]
@@ -119,7 +119,7 @@ def expand_env(value: Any, env: Union[Dict[str, str], None] = None) -> Any:
             return default
         raise ConfigError(f"环境变量 {name} 未设置（可写成 ${{{name}:-默认值}}，或在环境中 export {name}）")
 
-    def _walk(node: Any, key: Union[str, None] = None) -> Any:
+    def _walk(node: Any, key: str | None = None) -> Any:
         if key in _TEMPLATE_KEYS:
             return node
         if isinstance(node, str):
@@ -133,7 +133,7 @@ def expand_env(value: Any, env: Union[Dict[str, str], None] = None) -> Any:
     return _walk(value)
 
 
-def load_yaml(path: str, env: Union[Dict[str, str], None] = None) -> dict:
+def load_yaml(path: str, env: dict[str, str] | None = None) -> dict:
     try:
         with open(path, "r", encoding="utf-8") as fh:
             raw = yaml.safe_load(fh) or {}
@@ -154,7 +154,7 @@ def _as_list(value: Any) -> list:
     return list(value)
 
 
-def normalize_config(raw: dict, env: Union[Dict[str, str], None] = None) -> dict:
+def normalize_config(raw: dict, env: dict[str, str] | None = None) -> dict:
     """把任意一种写法的配置规范化为 {sources, targets, tasks, alert, log}。"""
     if not isinstance(raw, dict):
         raise ConfigError("配置必须为映射类型")
@@ -196,7 +196,7 @@ def normalize_config(raw: dict, env: Union[Dict[str, str], None] = None) -> dict
     }
 
 
-def merge_sync_config(*layers: Union[dict, None]) -> dict:
+def merge_sync_config(*layers: dict | None) -> dict:
     """合并 sync 配置：DEFAULT_SYNC <- layers...（dict 类型子项做浅合并）。"""
     merged = copy.deepcopy(DEFAULT_SYNC)
     for layer in layers:
@@ -217,19 +217,19 @@ class TaskSpec:
     target: dict
     table: str
     target_table: str
-    org_code: Union[str, None]
-    vars: Dict[str, Any]
+    org_code: str | None
+    vars: dict[str, Any]
     sync: dict
     alert: dict
-    source_schema: Union[str, None] = None
-    target_schema: Union[str, None] = None
+    source_schema: str | None = None
+    target_schema: str | None = None
     raw: dict = field(default_factory=dict, repr=False)
 
     def describe(self) -> str:
         return f"{self.name} ({self.source['type']}:{self.table} -> {self.target['type']}:{self.target_table}, org={self.org_code})"
 
 
-def _validate_conn(section: str, conn: dict, allowed_types: Tuple[str, ...]) -> None:
+def _validate_conn(section: str, conn: dict, allowed_types: tuple[str, ...]) -> None:
     if not isinstance(conn, dict):
         raise ConfigError(f"{section} 应为映射")
     ctype = str(conn.get("type", "")).lower()
@@ -296,10 +296,10 @@ def _resolve_conn(ref: Any, pool: dict, kind: str) -> dict:
     raise ConfigError(f"未找到{kind}定义: {ref!r}（可用: {', '.join(pool) or '无'}）")
 
 
-def resolve_tasks(cfg: dict, only: Union[List[str], None] = None, overrides: Union[dict, None] = None) -> List[TaskSpec]:
+def resolve_tasks(cfg: dict, only: list[str] | None = None, overrides: dict | None = None) -> list[TaskSpec]:
     """把规范化配置解析为 TaskSpec 列表。"""
     overrides = {k: v for k, v in (overrides or {}).items() if v is not None}
-    specs: List[TaskSpec] = []
+    specs: list[TaskSpec] = []
     for idx, raw_task in enumerate(cfg["tasks"]):
         if not isinstance(raw_task, dict):
             raise ConfigError(f"tasks[{idx}] 应为映射")
@@ -338,7 +338,7 @@ def resolve_tasks(cfg: dict, only: Union[List[str], None] = None, overrides: Uni
             sync["resume"] = False
         _validate_sync(sync, ctx)
 
-        variables: Dict[str, Any] = {}
+        variables: dict[str, Any] = {}
         variables.update(sync.pop("vars", None) or {})
         if org_code is not None:
             variables["org_code"] = org_code
@@ -377,12 +377,12 @@ def resolve_tasks(cfg: dict, only: Union[List[str], None] = None, overrides: Uni
 
 
 def build_config(
-    config: Union[dict, None] = None,
-    source_config: Union[dict, None] = None,
-    target_config: Union[dict, None] = None,
-    sync_config: Union[dict, None] = None,
-    alert_config: Union[dict, None] = None,
-    env: Union[Dict[str, str], None] = None,
+    config: dict | None = None,
+    source_config: dict | None = None,
+    target_config: dict | None = None,
+    sync_config: dict | None = None,
+    alert_config: dict | None = None,
+    env: dict[str, str] | None = None,
 ) -> dict:
     """供 Python API 使用：把参数组装成规范化配置。"""
     if config is not None:

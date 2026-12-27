@@ -1,5 +1,5 @@
 """数据库适配器工厂。"""
-
+from __future__ import annotations
 
 from .base import AdapterError, BaseAdapter, SyncError, TargetColumn
 

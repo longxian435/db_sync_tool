@@ -13,7 +13,7 @@
 - extra_columns 的值：$org_code -> 机构号，$run_dt -> 本次同步日期，其余按常量；
 - 映射与转换在内存中逐批完成：每批只保留一页数据，常驻内存与总行数无关。
 """
-
+from __future__ import annotations
 
 import datetime as _dt
 import json
@@ -21,7 +21,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Sequence, Set, Tuple, Union
+from typing import Any, Callable, Sequence
 
 from adapters import BaseAdapter, SyncError
 from config import TaskSpec
@@ -44,16 +44,16 @@ class SyncResult:
     task: str
     table: str
     target_table: str
-    org_code: Union[str, None]
+    org_code: str | None
     mode: str
     status: str          # success | failed
     source_rows: int = 0
     written_rows: int = 0
     error_batches: int = 0
-    resumed_from: Union[List[Any], None] = None
+    resumed_from: list[Any] | None = None
     run_dt: Any = None
     elapsed_seconds: float = 0.0
-    error: Union[str, None] = None
+    error: str | None = None
     batches: int = 0
 
     def to_dict(self) -> dict:
@@ -64,15 +64,15 @@ class SyncResult:
 
 
 # ---------------------------------------------------------------------------- 变量 / 条件模板
-def compile_template(template: str, variables: Dict[str, Any], ph: Callable[[int], str]) -> Tuple[str, List[Any]]:
+def compile_template(template: str, variables: dict[str, Any], ph: Callable[[int], str]) -> tuple[str, list[Any]]:
     """把条件模板编译为 SQL 片段 + 绑定参数。
 
     支持 ``${org_code}``、``$org_code`` 以及 ``'{org_code}'`` 三种写法；
     只要变量出现在模板中，就替换为绑定参数占位符（不拼接进 SQL 文本，杜绝注入）。
     模板里引用 ``$run_dt`` 时同样生成占位参数，值由调用方放在 variables 中。
     """
-    params: List[Any] = []
-    pieces: List[str] = []
+    params: list[Any] = []
+    pieces: list[str] = []
     i = 0
     n = len(template)
     while i < n:
@@ -124,11 +124,11 @@ def resolve_template_columns(
     """
     if not source_columns:
         return template
-    lookup: Dict[str, str] = {}
+    lookup: dict[str, str] = {}
     for c in source_columns:
         lookup.setdefault(c.lower(), c)
 
-    out: List[str] = []
+    out: list[str] = []
     i, n = 0, len(template)
     while i < n:
         ch = template[i]
@@ -172,15 +172,15 @@ def resolve_template_columns(
 # ---------------------------------------------------------------------------- 字段映射计划
 @dataclass
 class ColumnPlan:
-    source_cols: List[str]      # 从源端 SELECT 的列（顺序）
-    target_cols: List[str]      # 写入目标端的列（顺序）：前 len(source_cols) 个与源列一一对应，其后为 extra 常量列
-    constants: List[Any]        # 与 target_cols 等长：源列段为 None（取行值），常量段为实际值
-    pk_source_idx: List[int]    # primary_key 在 source_cols 中的下标（分页/断点用）
-    upsert_key: List[str]       # 目标端冲突键列
-    update_columns: Union[List[str], None]  # upsert 冲突时更新的目标列
-    pk_kinds: List[str] = field(default_factory=list)  # 每个主键列的取值类型：int/float/datetime/date/str
+    source_cols: list[str]      # 从源端 SELECT 的列（顺序）
+    target_cols: list[str]      # 写入目标端的列（顺序）：前 len(source_cols) 个与源列一一对应，其后为 extra 常量列
+    constants: list[Any]        # 与 target_cols 等长：源列段为 None（取行值），常量段为实际值
+    pk_source_idx: list[int]    # primary_key 在 source_cols 中的下标（分页/断点用）
+    upsert_key: list[str]       # 目标端冲突键列
+    update_columns: list[str] | None  # upsert 冲突时更新的目标列
+    pk_kinds: list[str] = field(default_factory=list)  # 每个主键列的取值类型：int/float/datetime/date/str
     # 源表实际列名（含引号列/虚拟列，仅用于 where 模板里裸列名的大小写回退解析）
-    column_aliases: List[str] = field(default_factory=list)
+    column_aliases: list[str] = field(default_factory=list)
 
 
 def _pk_kind_from_datatype(data_type: str) -> str:
@@ -214,42 +214,16 @@ def _coerce_pk(kind: str, value: Any) -> Any:
         except ValueError:
             return value
     if kind == "datetime":
-        return _parse_iso_datetime(value)
+        try:
+            return _dt.datetime.fromisoformat(str(value))
+        except ValueError:
+            return value
     if kind == "date":
-        return _parse_iso_date(value)
+        try:
+            return _dt.date.fromisoformat(str(value)[:10])
+        except ValueError:
+            return value
     return value
-
-
-def _parse_iso_datetime(value: Any) -> Any:
-    """datetime.fromisoformat 是 3.7+ API；3.6 用正则解析常见格式兜底（3.7+ 行为不变）。"""
-    txt = str(value).strip()
-    if hasattr(_dt.datetime, "fromisoformat"):
-        try:
-            return _dt.datetime.fromisoformat(txt)
-        except ValueError:
-            return value
-    m = re.match(r"^(\d{4})-(\d{1,2})-(\d{1,2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,6}))?", txt)
-    if not m:
-        return value
-    y, mo, d, h, mi, s, frac = m.groups()
-    try:
-        return _dt.datetime(int(y), int(mo), int(d), int(h), int(mi), int(s or 0), int((frac or "").ljust(6, "0")))
-    except ValueError:
-        return value
-
-
-def _parse_iso_date(value: Any) -> Any:
-    """date.fromisoformat 是 3.7+ API；3.6 用 strptime 兜底（3.7+ 行为不变）。"""
-    txt = str(value).strip()[:10]
-    if hasattr(_dt.date, "fromisoformat"):
-        try:
-            return _dt.date.fromisoformat(txt)
-        except ValueError:
-            return value
-    try:
-        return _dt.datetime.strptime(txt, "%Y-%m-%d").date()
-    except ValueError:
-        return value
 
 
 # ---------------------------------------------------------------------------- 结构校验
@@ -275,7 +249,7 @@ class SchemaValidator:
 
         # ---- 配置里写的列名大小写与库中实际不一致时（如 PG 小写 id / MySQL 大写 ID），
         #      按“忽略大小写且唯一匹配”解析为库中实际列名；有歧义则保持原样，后续报错里能看到真实列名。
-        def _resolve_name(wanted: str, pool: Dict[str, str], db_label: str) -> str:
+        def _resolve_name(wanted: str, pool: dict[str, str], db_label: str) -> str:
             if wanted in pool:
                 return wanted
             matches = [real for real in pool if real.lower() == wanted.lower()]
@@ -294,7 +268,7 @@ class SchemaValidator:
         mapping = {tgt_name_map.get(t, t): _resolve_src(s)
                    for t, s in (sync.get("column_mapping") or {}).items()}   # {目标列: 源列}
 
-        def _target_for_source(src_name: str, consumed: Set[str]) -> Union[str, None]:
+        def _target_for_source(src_name: str, consumed: set[str]) -> str | None:
             """源列没显式映射时找目标表里的同名列：
             先精确匹配；没有精确匹配时，再看目标表里是否有唯一的大小写不敏感同名（PG 源小写 -> MySQL 目标大写）。"""
             if src_name in tgt_by_name:
@@ -302,7 +276,7 @@ class SchemaValidator:
             cands = [t for t in tgt_by_name if t.lower() == src_name.lower() and t not in consumed]
             return cands[0] if len(cands) == 1 else None
 
-        def _source_for_target(tname: str, consumed_targets: Set[str], consumed_src: Set[str]) -> Union[str, None]:
+        def _source_for_target(tname: str, consumed_targets: set[str], consumed_src: set[str]) -> str | None:
             """目标列没显式来源时找源表里的同名列（精确优先，其次大小写不敏感唯一匹配）。"""
             if tname in src_by_name and tname not in consumed_src:
                 return tname
@@ -347,7 +321,7 @@ class SchemaValidator:
                 raise SchemaError(f"column_mapping 中 {tgt}: {src} 是自身映射，无需配置")
 
         # ---- 目标表有、但没有任何来源的必填列（无默认值且非自增）
-        missing: List[str] = []
+        missing: list[str] = []
         for tc in tgt_cols:
             if tc.name in auto_inc or tc.name in extra or tc.name in mapping:
                 continue
@@ -366,9 +340,9 @@ class SchemaValidator:
 
         # ---- 构造列计划：以源列顺序为基准
         reverse_map = {src: tgt for tgt, src in mapping.items()}  # 源列 -> 目标列名
-        source_cols: List[str] = []
-        target_cols: List[str] = []
-        skipped_not_in_target: List[str] = []
+        source_cols: list[str] = []
+        target_cols: list[str] = []
+        skipped_not_in_target: list[str] = []
         for sc in src_cols:
             name = sc.name
             if sc.is_virtual() or name in exclude:
@@ -394,7 +368,7 @@ class SchemaValidator:
         # 同名目标表多出的非空列已在上方报错；可空/有默认值的列如果没有来源且不在 mapping/extra 中，交由数据库填默认值
 
         # ---- extra_columns：常量 / 内置变量列（run_dt、org_code 等由引擎运行时填入）
-        extras_resolved: Dict[str, Any] = {}
+        extras_resolved: dict[str, Any] = {}
         for tgt_name, raw in extra.items():
             extras_resolved[tgt_name] = self._resolve_extra_value(tgt_name, raw, run_dt)
 
@@ -439,7 +413,7 @@ class SchemaValidator:
             upsert_key = []
             update_cols = None
 
-        constants: List[Any] = [None] * len(target_cols) + [extras_resolved[c] for c in extras_resolved]
+        constants: list[Any] = [None] * len(target_cols) + [extras_resolved[c] for c in extras_resolved]
         logger.info(
             "字段映射: 源表 %d 列 -> 写入目标 %d 列（%d 列映射, %d 个额外列, 跳过自增/生成列 %s）",
             len(src_cols), len(all_target_cols), len(mapping), len(extras_resolved), sorted(auto_inc),
@@ -466,7 +440,7 @@ class SchemaValidator:
                 return None  # 运行时由引擎按任务填入
         return raw
 
-    def _validate_unique_key(self, upsert_key: List[str]) -> None:
+    def _validate_unique_key(self, upsert_key: list[str]) -> None:
         """upsert 冲突键必须在目标表上存在匹配的唯一索引（MySQL 尤其依赖唯一索引做冲突检测）。"""
         uniq = self.target.get_unique_keys(self.spec.target_table, self.spec.target_schema)
         if not uniq:
@@ -490,7 +464,7 @@ class SyncEngine:
         spec: TaskSpec,
         source: BaseAdapter,
         target: BaseAdapter,
-        on_batch_committed: Union[Callable[[int, int], None], None] = None,
+        on_batch_committed: Callable[[int, int], None] | None = None,
     ):
         self.spec = spec
         self.sync = spec.sync
@@ -498,7 +472,7 @@ class SyncEngine:
         self.target = target
         self.on_batch_committed = on_batch_committed
         self.log = logger
-        self._runtime_vars: Dict[str, Any] = {}
+        self._runtime_vars: dict[str, Any] = {}
         self._run_dt: Any = None
 
     @property
@@ -517,7 +491,7 @@ class SyncEngine:
             org_code=spec.org_code, mode=sync["mode"], status="failed",
         )
         try:
-            variables: Dict[str, Any] = {**spec.vars}
+            variables: dict[str, Any] = {**spec.vars}
             if spec.org_code is not None:
                 variables.setdefault("org_code", spec.org_code)
 
@@ -549,7 +523,7 @@ class SyncEngine:
             result.elapsed_seconds = round(time.monotonic() - started, 3)
             raise
 
-    def _inject_runtime_constants(self, plan: ColumnPlan, variables: Dict[str, Any]) -> None:
+    def _inject_runtime_constants(self, plan: ColumnPlan, variables: dict[str, Any]) -> None:
         """把 extra_columns 里声明的 $org_code 等运行时变量替换为实际值。"""
         n_src = len(plan.source_cols)
         extra = self.sync.get("extra_columns") or {}
@@ -567,22 +541,22 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ 行构造
     @staticmethod
-    def _build_target_rows(plan: ColumnPlan, rows: Sequence[Sequence[Any]]) -> List[tuple]:
+    def _build_target_rows(plan: ColumnPlan, rows: Sequence[Sequence[Any]]) -> list[tuple]:
         n_src = len(plan.source_cols)
         const_tail = tuple(plan.constants[n_src:])
         return [tuple(row[:n_src]) + const_tail for row in rows]
 
     @staticmethod
-    def _pk_values_from_row(plan: ColumnPlan, row: Sequence[Any]) -> List[Any]:
+    def _pk_values_from_row(plan: ColumnPlan, row: Sequence[Any]) -> list[Any]:
         return [row[i] for i in plan.pk_source_idx]
 
     # ------------------------------------------------------------------ 写入 + 重试
-    def _write_batch(self, plan: ColumnPlan, target_rows: List[tuple], batch_no: int) -> int:
+    def _write_batch(self, plan: ColumnPlan, target_rows: list[tuple], batch_no: int) -> int:
         """把一页数据写入目标端（整页一个事务），失败自动重试，耗尽后抛异常。"""
         retry_cfg = self.sync.get("retry") or {}
         max_attempts = max(1, int(retry_cfg.get("max_attempts", 3)))
         backoff = float(retry_cfg.get("backoff_seconds", 5))
-        last_exc: Union[Exception, None] = None
+        last_exc: Exception | None = None
         for attempt in range(1, max_attempts + 1):
             try:
                 return self._write_once(plan, target_rows)
@@ -606,7 +580,7 @@ class SyncEngine:
         assert last_exc is not None
         raise last_exc
 
-    def _write_once(self, plan: ColumnPlan, target_rows: List[tuple]) -> int:
+    def _write_once(self, plan: ColumnPlan, target_rows: list[tuple]) -> int:
         n_cols = len(plan.target_cols)
         written = 0
         for chunk in self.target.split_rows(target_rows, n_cols):
@@ -622,7 +596,7 @@ class SyncEngine:
         self.target.commit()
         return written
 
-    def _record_error(self, batch_no: int, pk_values: Union[List[Any], None], rows: Sequence[Sequence[Any]], exc: Exception) -> None:
+    def _record_error(self, batch_no: int, pk_values: list[Any] | None, rows: Sequence[Sequence[Any]], exc: Exception) -> None:
         """把失败的批次写入错误表（错误表自身失败不影响主流程）。"""
         sync = self.sync
         err_table = sync.get("error_table") or "_db_sync_error"
@@ -632,7 +606,7 @@ class SyncEngine:
             rows_json = json.dumps([list(r) for r in sample], ensure_ascii=False, default=str, separators=(",", ":"))
             max_bytes = int(sync.get("max_error_json_bytes", 2 * 1024 * 1024))
             if len(rows_json.encode("utf-8")) > max_bytes:
-                kept: List[str] = []
+                kept: list[str] = []
                 used = 2
                 for r in sample:
                     item = json.dumps(list(r), ensure_ascii=False, default=str, separators=(",", ":"))
@@ -668,7 +642,7 @@ class SyncEngine:
             and self.sync["mode"] in ("upsert", "insert")
         )
 
-    def _load_resume_state(self) -> Union[dict, None]:
+    def _load_resume_state(self) -> dict | None:
         """在结构校验之前读取断点位点（只依赖 primary_key 与目标库断点表）。"""
         sync = self.sync
         if not sync.get("resume") or sync["mode"] not in ("upsert", "insert") or not sync["primary_key"]:
@@ -685,7 +659,7 @@ class SyncEngine:
         pk_vals, done, run_dt = cp
         return {"pk": list(pk_vals), "done": int(done), "run_dt": run_dt}
 
-    def _save_checkpoint(self, plan: ColumnPlan, pk_values: List[Any], done: int) -> None:
+    def _save_checkpoint(self, plan: ColumnPlan, pk_values: list[Any], done: int) -> None:
         if not self._use_resume(plan):
             return
         table = self.sync.get("checkpoint_table") or "_db_sync_checkpoint"
@@ -703,7 +677,7 @@ class SyncEngine:
             self.log.warning("清理断点失败（不影响同步结果）: %s", exc)
 
     # ------------------------------------------------------------------ WHERE chunk 构造
-    def _build_where(self, variables: Dict[str, Any], base_index: int, ph: Callable[[int], str]) -> Tuple[str, List[Any]]:
+    def _build_where(self, variables: dict[str, Any], base_index: int, ph: Callable[[int], str]) -> tuple[str, list[Any]]:
         """由 sync.where、sync.filters 生成基础过滤条件（参数的占位符编号从 base_index+1 开始）。
 
         若源库是 PostgreSQL 等大小写敏感库、而模板里写的列名大小写与源列不一致（如 ORG_CODE vs org_code），
@@ -711,12 +685,12 @@ class SyncEngine:
         """
         sync = self.sync
         source_columns = getattr(self, "_column_aliases", [])
-        templates: List[str] = []
+        templates: list[str] = []
         if sync.get("where"):
             templates.append(str(sync["where"]))
         templates.extend(str(f) for f in (sync.get("filters") or []))
-        pieces: List[str] = []
-        params: List[Any] = []
+        pieces: list[str] = []
+        params: list[Any] = []
         for tpl in templates:
             tpl = resolve_template_columns(tpl, source_columns, self.source.quote_ident)
             offset = len(params)
@@ -726,7 +700,7 @@ class SyncEngine:
         return " AND ".join(pieces), params
 
     # ------------------------------------------------------------------ 流式模式（无主键）
-    def _run_stream(self, plan: ColumnPlan, result: SyncResult, variables: Dict[str, Any]) -> SyncResult:
+    def _run_stream(self, plan: ColumnPlan, result: SyncResult, variables: dict[str, Any]) -> SyncResult:
         sync = self.sync
         batch_size = sync["batch_size"]
         self.log.info(
@@ -769,14 +743,14 @@ class SyncEngine:
 
     # ------------------------------------------------------------------ keyset 分页模式（有主键）
     def _run_keyset(
-        self, plan: ColumnPlan, result: SyncResult, variables: Dict[str, Any], resume: Union[dict, None]
+        self, plan: ColumnPlan, result: SyncResult, variables: dict[str, Any], resume: dict | None
     ) -> SyncResult:
         sync = self.sync
         page_size = sync["batch_size"]
         pk_names = [plan.source_cols[i] for i in plan.pk_source_idx]
         pk_kinds = plan.pk_kinds
 
-        cursor_pk: Union[List[Any], None] = None
+        cursor_pk: list[Any] | None = None
         if resume:  # replace 模式传入 None：清空后不续传
             cursor_pk = [_coerce_pk(pk_kinds[i], v) for i, v in enumerate(resume["pk"])]
             result.resumed_from = list(cursor_pk)
@@ -826,14 +800,14 @@ class SyncEngine:
         return result
 
     def _fetch_page(
-        self, plan: ColumnPlan, variables: Dict[str, Any], cursor_pk: Union[List[Any], None], page_size: int
-    ) -> List[tuple]:
+        self, plan: ColumnPlan, variables: dict[str, Any], cursor_pk: list[Any] | None, page_size: int
+    ) -> list[tuple]:
         cols = ", ".join(self.source.quote_ident(c) for c in plan.source_cols)
         pk_cols = [plan.source_cols[i] for i in plan.pk_source_idx]
         pk_sql = ", ".join(self.source.quote_ident(c) for c in pk_cols)
         ph = self.source.placeholder
 
-        params: List[Any] = []
+        params: list[Any] = []
         where_sql, p = self._build_where(variables, 0, ph)
         params.extend(p)
         clauses = [where_sql] if where_sql else []
@@ -848,7 +822,7 @@ class SyncEngine:
         sql += f" ORDER BY {pk_sql}"
         return self.source.fetch_page(self.source.limit_sql(sql, page_size), params)
 
-    def _validate_page_order(self, plan: ColumnPlan, rows: Sequence[Sequence[Any]], prev_pk: Union[List[Any], None]) -> None:
+    def _validate_page_order(self, plan: ColumnPlan, rows: Sequence[Sequence[Any]], prev_pk: list[Any] | None) -> None:
         """防御性检查：本页按主键严格递增（保证 keyset 分页不漏行 / 不死循环）。"""
         try:
             first_pk = self._pk_values_from_row(plan, rows[0])
@@ -867,7 +841,7 @@ class SyncEngine:
             raise SyncError(f"主键值类型不一致，无法比较: {exc}") from exc
 
     # ------------------------------------------------------------------ replace 模式
-    def _run_replace(self, plan: ColumnPlan, result: SyncResult, variables: Dict[str, Any]) -> SyncResult:
+    def _run_replace(self, plan: ColumnPlan, result: SyncResult, variables: dict[str, Any]) -> SyncResult:
         """replace：先按条件删除（或 TRUNCATE）目标表数据，再按 insert 语义重灌。"""
         sync = self.sync
         if sync.get("truncate"):
@@ -875,7 +849,7 @@ class SyncEngine:
             self.target.execute(f"TRUNCATE TABLE {self.target.qualified_table(self.spec.target_table)}")
         else:
             tpl = str(sync["replace_where"])
-            params: List[Any] = []
+            params: list[Any] = []
             where_sql, p = compile_template(tpl, variables, lambda n: self.target.placeholder(len(params) + n))
             params.extend(p)
             deleted = self.target.execute(

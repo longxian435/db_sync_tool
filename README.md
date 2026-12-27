@@ -44,9 +44,7 @@ pip install -r requirements.txt
 chmod 600 config.yaml env        # env 不存在时先执行：cp env.example env
 ```
 
-> 服务器 Python 为 **3.7.x** 时改用 `pip install -r requirements-py37.txt --only-binary=:all:`（psycopg2-binary==2.9.9、PyMySQL<1.1.2、PyYAML<6.0.2、cryptography<42、oracledb 1.x）。加 `--only-binary=:all:` 可避免 pip 找不到 wheel 时退回源码编译（psycopg2 源码编译需要 `pg_config`）。
->
-> 服务器 Python 为 **3.6.x** 时改用 `pip install -r requirements-py36.txt --only-binary=:all:`（dataclasses backport、psycopg2-binary==2.8.7、PyMySQL<1.1、PyYAML<6.0.2、cryptography<40、oracledb 1.x；代码已全面兼容 3.6）。注意 3.6 的 pip 最高 21.x，需先 `python -m pip install --upgrade "pip<22"`；若配置了返回 JSON 格式索引的私服（旧 pip 只认 text/html），安装时加 `-i https://pypi.org/simple` 直连官方源。
+> 服务器 Python 为 **3.7.x** 时改用 `pip install -r requirements-py37.txt`（PyYAML<6.0.2、cryptography<42、oracledb 1.x；代码本身兼容 3.7）。
 
 Oracle 11g 需要 `thick: true` 并安装 Instant Client（在连接配置里写 `thick_lib_dir` 或配置 `LD_LIBRARY_PATH`）；12.1+ 默认 Thin 模式免客户端。
 
@@ -382,64 +380,4 @@ target_cols : ['ID', 'ORG_CODE', 'ORG_NAME', 'inst_cde',          'AMOUNT', 'CRE
 结论：你只需要保留这一条 column_mapping: inst_cde: MULTI_TENANCY_ID 加 extra_columns: run_dt: $run_dt 即可，其余同名字段不用映射。若确认情况下 run_dt 也需要 inst_cde: $org_code 写入机构号，注意同一个 inst_cde 只能在 column_mapping 和 extra_columns 里出现一次（两者同时写会报 SchemaError）。
 
 Baked for 1m 10s · done 2:00
-
-
-
-#下方是3.6.8版本使用说明
-
-正常——--list-tasks 也需要先展开密码变量。带上 env 文件再验证:
-
-Thought for 4m 50s, ran 1 shell command
-
-CLI 在 3.6.8 上完全正常。最后做一次 --dry-run(真实连接 PG 源和 MySQL 目标，校验表结构、字段映射，但不写入)：
-
-Ran 1 shell command
-
-全链路验证通过——真实连上 PG 源、读表结构、算好字段映射，exit 0。改造完成，总结如下：
-
-完成：工程已全面支持 Python 3.6.8,并在本机实测通过
-
-验证结果(全部在真实 3.6.8 上)
-
-┌──────────────────────────────────────────────────────┬───────────┐
-│                        验证项                        │   结果    │
-├──────────────────────────────────────────────────────┼───────────┤
-│ 11 个 .py 文件语法编译(py_compile)                   │ ✅ 通过   │
-├──────────────────────────────────────────────────────┼───────────┤
-│ 全工程导入 + 核心逻辑冒烟测试                        │ ✅ 通过   │
-├──────────────────────────────────────────────────────┼───────────┤
-│ CLI --list-tasks(真实读配置)                         │ ✅ exit 0 │
-├──────────────────────────────────────────────────────┼───────────┤
-│ --dry-run(真连 PG 源 + MySQL 目标，校验映射 5694 行) │ ✅ exit 0 │
-└──────────────────────────────────────────────────────┴───────────┘
-
-改了什么
-
-代码层(9 个源文件)
-- 删除全部 from __future__ import annotations(3.7+ 语法，3.6 直接 SyntaxError)
-- 约 110 处 X | None / list[str] / dict[str, Any] 注解 → Union[X, None] / List[str] / Dict[str, Any](用 tokenize 脚本转换，注释和字符串里的 | 未被误伤，如 mode: upsert | insert | replace)
-- datetime.fromisoformat(3.7+ API)→ 新增 _parse_iso_datetime / _parse_iso_date 兜底函数，3.6 走正则解析，3.7+ 行为不变
-- 顺手修了 base.py 里 contextmanager 捕获异常后又 yield 的 bug(任何版本都会 RuntimeError,原逻辑想“重连后重放”也实现不了)
-
-依赖层
-- 新增 requirements-py36.txt(带 UTF-8 BOM,防中文 Windows GBK 解码坑):dataclasses==0.8(backport)、psycopg2-binary>=2.8.6,<2.9、PyMySQL<1.1、PyYAML<6.0.2、cryptography<40;requirements.txt / requirements-py37.txt 也加了 BOM
-- README 更新了 3.6 安装说明
-
-你的 Python 3.6.8 环境本身(这是最初报错的根因)
-- 它是 embeddable 发行版,python36._pth 里 #import site 被注释——所以 site-packages 永远不进 sys.path,pip 装了也找不到。我已启用 import site
-- 原来那个 pip.exe 报 No module named 'pip' 就是这个原因。现已装好 pip 21.3.1(3.6 支持的最高版)
-- 注意：你本机 pip 配置了 localhost:8081 私服，但它返回 JSON 索引，旧 pip 只认 text/html,装 3.6 的包需加 -i https://pypi.org/simple
-
-使用方式
-
-python -m pip install -r requirements-py36.txt --only-binary=:all: -i https://pypi.org/simple
-python -I sync_tool.py --dry-run --env-file env
-python -I sync_tool.py --env-file env
-
-一个提醒:3.6 已 EOL(2021 年),cryptography 39.x 是最后支持它的版本，后续不再有安全更新；如果这套工具要长期跑在生产上，建议还是规划升级服务器 Python。
-
-Baked for 14m 16s · done 8:07
-
-python sync_tool.py --env-file ./env --task pg_org_info_1001
-
 

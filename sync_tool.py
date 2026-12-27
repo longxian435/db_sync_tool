@@ -14,7 +14,7 @@ Python::
     tool = DBSyncTool(source_config={...}, target_config={...}, sync_config={...})
     result = tool.sync(table="ORG_INFO", org_code="1001")
 """
-
+from __future__ import annotations
 
 import argparse
 import copy
@@ -42,7 +42,6 @@ from config import (  # noqa: E402
     resolve_tasks,
 )
 from engine import SyncEngine, SyncResult  # noqa: E402
-from typing import Dict, List, Tuple, Union
 
 __all__ = ["DBSyncTool", "TaskSpec", "SyncResult", "load_env_file", "main"]
 __version__ = "1.0.0"
@@ -51,7 +50,7 @@ LOGGER_NAME = "db_sync_tool"
 
 
 # ---------------------------------------------------------------------------- 日志
-def setup_logging(cfg: Union[dict, None] = None, logfile: Union[str, None] = None, force_dir: bool = True) -> logging.Logger:
+def setup_logging(cfg: dict | None = None, logfile: str | None = None, force_dir: bool = True) -> logging.Logger:
     """配置日志：控制台 + 按大小滚动的文件；可选手写 JSON 行日志。"""
     log_cfg = {**DEFAULT_LOG, **(cfg or {})}
     logger = logging.getLogger(LOGGER_NAME)
@@ -131,20 +130,20 @@ class DBSyncTool:
 
     def __init__(
         self,
-        config: Union[str, dict, None] = None,
-        task: Union[str, None] = None,
-        source_config: Union[dict, None] = None,
-        target_config: Union[dict, None] = None,
-        sync_config: Union[dict, None] = None,
-        alert_config: Union[dict, None] = None,
-        env: Union[Dict[str, str], None] = None,
+        config: str | dict | None = None,
+        task: str | None = None,
+        source_config: dict | None = None,
+        target_config: dict | None = None,
+        sync_config: dict | None = None,
+        alert_config: dict | None = None,
+        env: dict[str, str] | None = None,
     ):
         self._source_config = source_config
         self._target_config = target_config
         self._sync_config = sync_config
         self._alert_config = alert_config
         self._env = env
-        self._normalized: Union[dict, None] = None
+        self._normalized: dict | None = None
         self._selected_task = task
         self._extra_overrides: dict = {}
 
@@ -160,7 +159,7 @@ class DBSyncTool:
             raise ConfigError("需要提供 config，或同时提供 source_config 与 target_config")
 
     @classmethod
-    def from_normalized(cls, normalized: dict, task: Union[str, None] = None) -> "DBSyncTool":
+    def from_normalized(cls, normalized: dict, task: str | None = None) -> "DBSyncTool":
         """用已展开变量、已规范化的配置构造（CLI 内部使用）。"""
         tool = cls.__new__(cls)
         tool._source_config = tool._target_config = tool._sync_config = tool._alert_config = None
@@ -171,7 +170,7 @@ class DBSyncTool:
         return tool
 
     # ---- 配置解析
-    def _config_for_sync(self, overrides: Union[dict, None]) -> Tuple[dict, List[TaskSpec]]:
+    def _config_for_sync(self, overrides: dict | None) -> tuple[dict, list[TaskSpec]]:
         overrides = overrides or {}
         if self._normalized is not None:
             cfg = self._normalized
@@ -232,16 +231,16 @@ class DBSyncTool:
     # ---- 执行同步
     def sync(
         self,
-        table: Union[str, None] = None,
-        org_code: Union[str, None] = None,
-        target_table: Union[str, None] = None,
-        mode: Union[str, None] = None,
-        batch_size: Union[int, None] = None,
-        primary_key: Union[str, List[str], None] = None,
-        where: Union[str, None] = None,
+        table: str | None = None,
+        org_code: str | None = None,
+        target_table: str | None = None,
+        mode: str | None = None,
+        batch_size: int | None = None,
+        primary_key: str | list[str] | None = None,
+        where: str | None = None,
         fresh: bool = False,
-        resume: Union[bool, None] = None,
-        task: Union[str, None] = None,
+        resume: bool | None = None,
+        task: str | None = None,
     ) -> SyncResult:
         """执行一个同步任务（Python API）。返回 SyncResult；失败时抛 SyncError 子类。"""
         logger = logging.getLogger(LOGGER_NAME)
@@ -260,7 +259,7 @@ class DBSyncTool:
         results = self._run_specs(specs, _cfg)
         return results[0]
 
-    def sync_all(self, task: Union[str, None] = None) -> List[SyncResult]:
+    def sync_all(self, task: str | None = None) -> list[SyncResult]:
         """执行配置中的全部任务（或 --task 选中的任务），单个失败不中断其余任务。失败时抛 SyncError。"""
         logger = logging.getLogger(LOGGER_NAME)
         if not logger.handlers:
@@ -269,16 +268,16 @@ class DBSyncTool:
         results = self._run_specs(specs, cfg)
         return results
 
-    def list_tasks(self, task: Union[str, None] = None) -> List[TaskSpec]:
+    def list_tasks(self, task: str | None = None) -> list[TaskSpec]:
         _cfg, specs = self._config_for_sync({"task": task})
         return specs
 
     # ---- 内部：按任务执行 + 告警
-    def _run_specs(self, specs: List[TaskSpec], cfg: dict) -> List[SyncResult]:
+    def _run_specs(self, specs: list[TaskSpec], cfg: dict) -> list[SyncResult]:
         log = logging.getLogger(LOGGER_NAME)
         alerter = EmailAlerter(AlertConfig.from_dict(cfg.get("alert")))
-        results: List[SyncResult] = []
-        failures: List[str] = []
+        results: list[SyncResult] = []
+        failures: list[str] = []
         for spec in specs:
             result = self._run_one(spec, alerter)
             results.append(result)
@@ -377,7 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def load_env_file(path: Union[str, None]) -> None:
+def load_env_file(path: str | None) -> None:
     """从 env 文件加载 KEY=VALUE 到 os.environ（只在同名变量尚未设置时写入）。
 
     与 shell 的 `. ./env` 不同，这里不做任何变量展开：密码里的 $、`、!、空格等原样保留，
@@ -423,7 +422,7 @@ def _overrides_from_args(args: argparse.Namespace) -> dict:
     return ov
 
 
-def main(argv: Union[List[str], None] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
@@ -470,7 +469,7 @@ def main(argv: Union[List[str], None] = None) -> int:
         return _dry_run(specs, log)
 
     alerter = EmailAlerter(AlertConfig.from_dict(cfg.get("alert")))
-    results: List[SyncResult] = []
+    results: list[SyncResult] = []
     for spec in specs:
         results.append(tool._run_one(spec, alerter))
 
@@ -502,7 +501,7 @@ def main(argv: Union[List[str], None] = None) -> int:
     return 0 if ok == len(results) else 1
 
 
-def _dry_run(specs: List[TaskSpec], log: logging.Logger) -> int:
+def _dry_run(specs: list[TaskSpec], log: logging.Logger) -> int:
     """校验配置、连接、表结构与字段映射，不执行任何写入。"""
     from engine import SchemaValidator
 
