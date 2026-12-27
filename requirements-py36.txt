@@ -28,4 +28,4 @@ cryptography>=3.4,<40.0   # MySQL 8 默认认证插件 caching_sha2_password 需
 # oracledb>=1.4,<2.0
 
 # 仅运行测试时需要（pytest 7.1 起要求 >=3.7）：
-# pytest>=7.0,<7.1
+pytest>=7.0,<7.1
