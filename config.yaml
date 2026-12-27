@@ -1,0 +1,178 @@
+# ============================================================================
+# 数据库同步工具 配置文件模板
+#   - 密码不落盘：使用 ${ENV_VAR} 引用环境变量（未设置会直接报错，不静默用空密码）
+#   - 建议 chmod 600 config.yaml 与 env 文件
+#   - 连接定义里还可选：schema（PG 默认 public；Oracle 默认当前用户）、
+#     owner（Oracle 表所属用户）、connect_timeout、charset（MySQL）
+# ============================================================================
+
+# ---- 连接定义（多任务共享；单任务也可直接在 task 里内联 source/target 映射）
+sources:
+  pg_src:
+    type: postgresql
+    host: localhost
+    port: 5432
+    database: crypto_quant
+    schema: public              # 表所在 schema（默认 public）；表名/列名按 PG 实际大小写写（未加引号的会是小写）
+    user: quant
+    password: "${SRC_PG_PASSWORD}"
+    # session_options:          # 可选：对源库会话执行的 SET，只读连接示例（需要 PG 只读事务权限）
+    #   default_transaction_read_only: "on"
+    # binary_format: bytes      # 可选：bytea 列写入目标的方式，bytes（默认，目标 BLOB/VARBINARY）| base64
+
+  ora_src:
+    type: oracle
+    host: 10.0.0.1
+    port: 1521
+    service_name: ORCL          # Oracle 专用；也可用 sid: ORCL 或 dsn: "host:port/service"
+    user: src_user
+    password: "${SRC_PASSWORD}"
+    # thick: false              # Oracle 11g 需 thick: true 并安装 Instant Client
+    # owner: ORG_DATA           # 表所属用户（默认 = user）
+
+  mysql_src:
+    type: mysql
+    host: localhost
+    port: 3306
+    database: src_db
+    user: root
+    password: "${SRC_MYSQL_PASSWORD}"
+    charset: utf8mb4
+
+targets:
+  mysql_tgt:
+    type: mysql
+    host: localhost
+    port: 3306
+    database: spring_batch
+    user: root
+    password: "${TGT_PASSWORD}"
+    charset: utf8mb4
+
+  pg_tgt:
+    type: postgresql
+    host: 10.0.0.4
+    port: 5432
+    database: target_db
+    schema: public
+    user: tgt_user
+    password: "${TGT_PG_PASSWORD}"
+
+# ---- 所有任务共享的同步参数（任务里可覆盖任意一项）
+defaults:
+  batch_size: 5000                 # 每页/每批行数（千万级建议 2000~10000）
+  mode: upsert                     # upsert | insert | replace
+  resume: true                     # 断点续传（位点存在目标库 _db_sync_checkpoint）
+  checkpoint_table: _db_sync_checkpoint
+  error_table: _db_sync_error      # 批次失败重试耗尽后，错误行与原因写入此表
+  on_batch_failure: abort          # abort: 中止任务并邮件告警（可续传）| skip: 记错误表后继续
+  retry:
+    max_attempts: 3                # 单批写入失败重试次数（指数退避）
+    backoff_seconds: 5
+  auto_increment_columns: [id]   # 目标表自增主键，写入时跳过
+  # 注意：extra_columns 里若用 $org_code，需要在命令行/任务里给出 org_code
+
+# ---- 同步任务列表：一张表 × 一个机构 = 一个任务
+tasks:
+#  - name: org_info_1001
+#    source: ora_src
+#    target: mysql_tgt
+#    table: ORG_INFO                # 源表
+#    target_table: ORG_INFO         # 目标表（缺省 = 源表名）
+#    org_code: "1001"               # 过滤源数据，同时可用于 extra_columns 的 $org_code
+#    primary_key: [ID]              # 源端主键：keyset 分页游标 + 断点 + upsert 冲突键（经映射后）
+#    # upsert_key: [ID]             # 可选：显式指定目标端唯一键（默认 = primary_key 经 column_mapping 映射）
+#    where: "ORG_CODE = ${org_code}"  # 条件模板；${org_code} 会被编译为绑定参数，不是字符串拼接
+#    # column_mapping:              # {目标列: 源列}：仅重命名/搬迁字段时写；同名直传的无需列出
+#    #   inst_cde: MULTI_TENANCY_ID
+#    extra_columns:                 # 目标表多出的固定列
+#      inst_cde: $org_code          # 机构码：写入本次任务的 org_code
+#      run_dt: $run_dt              # 同步日期：取目标数据库当前时间（续传时沿用首次的 run_dt）
+#    # exclude_columns: [BLOB_COL]  # 不同步的列
+#    # update_columns: [NAME, ...]  # upsert 冲突时更新哪些列（默认：除冲突键外的全部写入列）
+#
+#  - name: org_info_1002
+#    source: ora_src
+#    target: mysql_tgt
+#    table: ORG_INFO
+#    org_code: "1002"
+#    primary_key: [ID]
+#    where: "ORG_CODE = ${org_code}"
+#    extra_columns:
+#      inst_cde: $org_code
+#      run_dt: $run_dt
+#
+#  - name: org_info_1001_pg
+#    source: mysql_src
+#    target: pg_tgt
+#    table: ORG_INFO
+#    org_code: "1001"
+#    primary_key: [ID]
+#    where: "ORG_CODE = '${org_code}'"   # 带单引号的 '{org_code}' 写法同样编译为绑定参数
+#    extra_columns:
+#      inst_cde: $org_code
+#      run_dt: $run_dt
+#    auto_increment_columns: [action_id]
+
+# ---- PostgreSQL 源 -> MySQL 目标：按你的场景修改下面的示例任务 ----
+  - name: task_orderbook_snapshots
+    source: pg_src
+    target: mysql_tgt
+    table: orderbook_snapshots                   # PG 表名：加了双引号建表时按原大小写写，未加引号建表时是全小写
+    target_table: orderbook_snapshots2            # MySQL 目标表（缺省 = 源表名）
+    org_code: "DA003"
+    primary_key: [symbol, ts]         # 源端用于 keyset 分页/upsert 冲突键的列：目标表 id 为自增列，写入时被跳过，不能用它做 upsert 键；改用唯一键 (symbol, ts)
+    #where: "org_code = ${org_code}"   # 条件模板写 PG 实际列名；模板里写大写 col 时，仅当能唯一匹配源列才会回退
+    column_mapping:                 # {目标列: 源列}：目标列名在 MySQL 里，源列名在 PG 里
+       inst_cde: id
+    extra_columns:
+      #inst_cde: $org_code             # 机构码：写入本次任务的 org_code（与上面的 column_mapping 二选一，见 README）
+      run_dt: $run_dt                 # 同步日期：取目标数据库（MySQL）当前时间
+    #exclude_columns: [depth_levels]  # 不同步的列：写列名（不是 $列名）；单列 [col]，多列 [col1, col2]
+    #exclude_columns: [id]  # 不同步的列
+    auto_increment_columns: [action_id]
+    # PG 数组/jsonb 列会转成 JSON 文本写入 MySQL 的 JSON/TEXT 列；bytea 默认写入 VARBINARY/BLOB。
+    # 不想要的大字段用 exclude_columns 排除，例如：[big_bytea_col]
+
+  - name: task_scores
+    source: pg_src
+    target: mysql_tgt
+    table: scores                   # PG 表名：加了双引号建表时按原大小写写，未加引号建表时是全小写
+    target_table: scores            # MySQL 目标表（缺省 = 源表名）
+    org_code: "DA003"
+    primary_key: [id]         # 源端用于 keyset 分页/upsert 冲突键的列：目标表 id 为自增列，写入时被跳过，不能用它做 upsert 键；改用唯一键 (symbol, ts)
+    #where: "org_code = ${org_code}"   # 条件模板写 PG 实际列名；模板里写大写 col 时，仅当能唯一匹配源列才会回退
+    #column_mapping:                 # {目标列: 源列}：目标列名在 MySQL 里，源列名在 PG 里
+    #  inst_cde: id
+    extra_columns:
+      inst_cde: $org_code             # 机构码：写入本次任务的 org_code（与上面的 column_mapping 二选一，见 README）
+      run_dt: $run_dt                 # 同步日期：取目标数据库（MySQL）当前时间
+    #exclude_columns: [depth_levels]  # 不同步的列：写列名（不是 $列名）；单列 [col]，多列 [col1, col2]
+    exclude_columns: [id]  # 不同步的列
+    auto_increment_columns: [action_id]
+    # PG 数组/jsonb 列会转成 JSON 文本写入 MySQL 的 JSON/TEXT 列；bytea 默认写入 VARBINARY/BLOB。
+    # 不想要的大字段用 exclude_columns 排除，例如：[big_bytea_col]
+
+# ---- 邮件告警（失败时发送；成功默认不发，skip 模式有跳过批次时发汇总）
+alert:
+  enabled: true
+  email:
+    smtp_host: smtp.example.com
+    smtp_port: 465                 # 465 = SSL；587 一般配 use_tls: true
+    use_ssl: true
+    use_tls: false
+    username: "${SMTP_USER}"
+    password: "${SMTP_PASSWORD}"
+    sender: "${SMTP_SENDER:-}"      # 留空时与 username 相同
+    recipients:
+      - ops-dba@example.com
+      - data-team@example.com
+    subject_prefix: "[DB Sync]"
+
+# ---- 日志（按大小滚动）
+log:
+  dir: logs
+  level: INFO                      # DEBUG | INFO | WARNING | ERROR
+  json: false                      # true = 文件日志写成 JSON 行
+  max_bytes: 10485760
+  backup_count: 7

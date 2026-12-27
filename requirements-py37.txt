@@ -1,0 +1,22 @@
+﻿# ============================================================================
+# Python 3.7 专用依赖（服务器 Python 3.7.16）
+#   安装: python -m pip install -r requirements-py37.txt --only-binary=:all:
+#   说明: 代码本身兼容 3.7（依赖 from __future__ import annotations）；
+#         这里锁定 3.7 有官方预编译 wheel 的最高版本。
+#         务必带 --only-binary=:all:：若不加，pip 在找不到匹配 wheel 时会退化为
+#         源码编译（psycopg2 源码包需要本机 pg_config，Windows 上必失败）
+# ============================================================================
+
+# 注意: 2.9.10 起已移除 cp37 wheel（requires_python >=3.8），3.7 最高只能用 2.9.9
+psycopg2-binary==2.9.9    # cp37 win_amd64 有 wheel（2.9.10 没有 cp37，会尝试源码编译）
+
+PyYAML>=6.0,<6.0.2        # 6.0.1 有 cp37 win_amd64 wheel；6.0.2 起要求 >=3.8
+PyMySQL>=1.1,<1.1.2       # 1.1.2 起要求 >=3.8；1.1.1 支持 3.7（纯 Python wheel）
+cryptography>=41.0,<42.0  # 41.0.7 有 cp37 abi3 win_amd64 wheel；42+ 不支持 3.7
+
+# Oracle 源按需安装（不用 Oracle 源时无需安装，适配器是延迟导入的）：
+# oracledb 2.x 要求 >=3.8；1.4.2 有 cp37 win_amd64 wheel
+# oracledb>=1.4,<2.0
+
+# 仅运行测试时需要（pytest 8.x 要求 >=3.8）：
+# pytest>=7.0,<8.0

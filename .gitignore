@@ -1,0 +1,7 @@
+# 敏感信息：只提交 env.example，不提交 env
+env
+# 运行产物
+logs/
+*.log
+__pycache__/
+.pytest_cache/

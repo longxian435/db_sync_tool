@@ -1,0 +1,31 @@
+﻿# ============================================================================
+# Python 3.6.8 专用依赖
+#   安装: python -m pip install -r requirements-py36.txt --only-binary=:all:
+#   说明: 代码已全面兼容 3.6（无 from __future__ annotations、注解用 typing.Union/List）；
+#         这里锁定 3.6 有官方预编译 wheel 的最高版本。
+#         务必带 --only-binary=:all:：若不加，pip 在找不到匹配 wheel 时会退化为
+#         源码编译（psycopg2 源码包需要本机 pg_config，Windows 上必失败）。
+#         本文件带 UTF-8 BOM：中文 Windows 上旧版 pip 按 GBK 读文件会 UnicodeDecodeError。
+# ============================================================================
+
+# 运行必需（3.7 才进标准库，3.6 需要 backport；代码里所有 @dataclass 依赖它）
+dataclasses==0.8          # dataclasses backport，仅 3.6 需要；3.7+ 会与标准库冲突
+
+# psycopg2 2.9 起放弃 3.6；2.8.6/2.8.7 有 cp36 win_amd64 wheel（2.8.7 部分镜像缺失，用范围）
+psycopg2-binary>=2.8.6,<2.9
+
+# PyMySQL 1.1.0 起要求 >=3.7；1.0.3 是支持 3.6 的最高版本（纯 Python wheel）
+PyMySQL>=1.0,<1.1
+
+# PyYAML 6.0.2 起要求 >=3.8；6.0.x 支持 3.6
+PyYAML>=6.0,<6.0.2
+
+# cryptography 40.0 起放弃 3.6；39.x 是支持 3.6 的最高版本（cp36-abi3 wheel）
+cryptography>=3.4,<40.0   # MySQL 8 默认认证插件 caching_sha2_password 需要
+
+# Oracle 源按需安装（不用 Oracle 源时无需安装，适配器是延迟导入的）：
+# oracledb 2.0 起要求 >=3.7；1.4.2 是支持 3.6 的最高版本（cp36 wheel）
+# oracledb>=1.4,<2.0
+
+# 仅运行测试时需要（pytest 7.1 起要求 >=3.7）：
+# pytest>=7.0,<7.1

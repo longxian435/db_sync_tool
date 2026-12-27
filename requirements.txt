@@ -1,0 +1,10 @@
+﻿PyYAML>=6.0
+# 按实际使用的数据库安装对应驱动（也可以全部安装）：
+oracledb>=2.0        # Oracle（Thin 模式，无需 Instant Client；11g 需 Thick 模式）
+PyMySQL>=1.1         # MySQL / MariaDB（需 cryptography 包支持 caching_sha2_password）
+# cryptography>=41.0 # MySQL 8 默认认证插件需要
+psycopg2-binary>=2.9,<2.9.10 # PostgreSQL（2.9.10 没有 Windows cp38 wheel，Windows+Python3.8 会退回源码编译并报 pg_config 不存在）
+# 仅运行测试时需要：
+# pytest>=8.0
+# 注: Python 3.7 请改用 requirements-py37.txt；Python 3.6 请改用 requirements-py36.txt
+#    （上述库的新版本已不支持 3.6/3.7）
