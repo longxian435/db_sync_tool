@@ -1,0 +1,30 @@
+# ============================================================================
+# Python 3.13 / 3.14 专用依赖
+#   安装: python -m pip install -r requirements-py313.txt --only-binary=:all:
+#   说明: 代码本身 3.6~3.14 全兼容（typing.List/Dict 注解、fromisoformat 有
+#         hasattr 兜底、无海象/f-string= 等 3.8+ 语法；3.14 上 22 个单元测试、
+#         14 个集成测试、真实任务均已实测通过）。
+#         务必带 --only-binary=:all:：若不加，pip 在找不到匹配 wheel 时会退化为
+#         源码编译（psycopg2 源码包需要本机 pg_config，Windows 上必失败）。
+# ============================================================================
+
+# PyYAML 6.0.2 起要求 >=3.8，6.0.2+ 在 3.13/3.14 上均有 wheel
+PyYAML>=6.0.2
+
+# PyMySQL 1.1.2 起要求 >=3.8；纯 Python wheel，任何版本即装即用
+PyMySQL>=1.1.2
+
+# MySQL 8 默认认证插件 caching_sha2_password 需要
+cryptography>=42.0
+
+# 关键：2.9.9 及以下没有 cp313 wheel（会被 pip 退回源码编译并报 pg_config 缺失），
+#       2.9.10 起才有 cp313 wheel；不要加 <2.9.10 上限（requirements.txt 里那个
+#       上限是为 Python 3.8 修的，会反向阻断 3.13 安装）
+psycopg2-binary>=2.9.10
+
+# Oracle 源按需安装（不用 Oracle 源时无需安装，适配器是延迟导入的）：
+# oracledb 2.4.1 起才有 cp313 wheel（1.4.2 最高支持 3.7/3.12）
+# oracledb>=2.4
+
+# 仅运行测试时需要（pytest 7.x 要求 >=3.7；8.x 要求 >=3.8，在 3.13 上用 8+）：
+# pytest>=8.0

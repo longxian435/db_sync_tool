@@ -3,8 +3,12 @@
 oracledb>=2.0        # Oracle（Thin 模式，无需 Instant Client；11g 需 Thick 模式）
 PyMySQL>=1.1         # MySQL / MariaDB（需 cryptography 包支持 caching_sha2_password）
 # cryptography>=41.0 # MySQL 8 默认认证插件需要
-psycopg2-binary>=2.9,<2.9.10 # PostgreSQL（2.9.10 没有 Windows cp38 wheel，Windows+Python3.8 会退回源码编译并报 pg_config 不存在）
+psycopg2-binary>=2.9 # PostgreSQL（建议加 --only-binary=:all:：无匹配 wheel 时 pip 会退回源码编译，需要本机 pg_config）
 # 仅运行测试时需要：
 # pytest>=8.0
-# 注: Python 3.7 请改用 requirements-py37.txt；Python 3.6 请改用 requirements-py36.txt
-#    （上述库的新版本已不支持 3.6/3.7）
+# 注: 请按服务器 Python 版本选用依赖文件（新版本库不向下兼容旧 Python）：
+#    Python 3.13/3.14 -> requirements-py313.txt
+#    Python 3.7       -> requirements-py37.txt
+#    Python 3.6       -> requirements-py36.txt
+#    本文件面向 3.8~3.12；Windows + Python 3.8 装 psycopg2-binary 时如遇
+#    "pg_config 不存在"（2.9.10 起无 cp38 wheel），改用 psycopg2-binary==2.9.9
