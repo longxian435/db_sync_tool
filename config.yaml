@@ -123,10 +123,9 @@ tasks:
     org_code: "DA003"
     primary_key: [symbol, ts]         # 源端用于 keyset 分页/upsert 冲突键的列：目标表 id 为自增列，写入时被跳过，不能用它做 upsert 键；改用唯一键 (symbol, ts)
     #where: "org_code = ${org_code}"   # 条件模板写 PG 实际列名；模板里写大写 col 时，仅当能唯一匹配源列才会回退
-    column_mapping:                 # {目标列: 源列}：目标列名在 MySQL 里，源列名在 PG 里
-       inst_cde: id
+    #column_mapping: {目标列: 源列}    # 之前误配 inst_cde: id（把源端行 id 写进了机构编号列），已改为下面 extra_columns 的 $org_code
     extra_columns:
-      #inst_cde: $org_code             # 机构码：写入本次任务的 org_code（与上面的 column_mapping 二选一，见 README）
+      inst_cde: $org_code             # 机构码：写入本次任务的 org_code
       run_dt: $run_dt                 # 同步日期：取目标数据库（MySQL）当前时间
     #exclude_columns: [depth_levels]  # 不同步的列：写列名（不是 $列名）；单列 [col]，多列 [col1, col2]
     #exclude_columns: [id]  # 不同步的列
@@ -138,20 +137,42 @@ tasks:
     source: pg_src
     target: mysql_tgt
     table: scores                   # PG 表名：加了双引号建表时按原大小写写，未加引号建表时是全小写
-    target_table: scores            # MySQL 目标表（缺省 = 源表名）
+    target_table: scores_new3            # MySQL 目标表（缺省 = 源表名）
     org_code: "DA003"
-    primary_key: [id]         # 源端用于 keyset 分页/upsert 冲突键的列：目标表 id 为自增列，写入时被跳过，不能用它做 upsert 键；改用唯一键 (symbol, ts)
+    primary_key: [symbol, timestamp]   # 注意：(symbol, liquidity_score) 不唯一（27 万行仅约 1 万组合，upsert 会并表丢数据）；(symbol, timestamp) 全表唯一，目标表已建唯一索引 uk_scores_symbol_ts
     #where: "org_code = ${org_code}"   # 条件模板写 PG 实际列名；模板里写大写 col 时，仅当能唯一匹配源列才会回退
     #column_mapping:                 # {目标列: 源列}：目标列名在 MySQL 里，源列名在 PG 里
-    #  inst_cde: id
+    #  source_id: id
     extra_columns:
       inst_cde: $org_code             # 机构码：写入本次任务的 org_code（与上面的 column_mapping 二选一，见 README）
       run_dt: $run_dt                 # 同步日期：取目标数据库（MySQL）当前时间
     #exclude_columns: [depth_levels]  # 不同步的列：写列名（不是 $列名）；单列 [col]，多列 [col1, col2]
-    exclude_columns: [id]  # 不同步的列
-    auto_increment_columns: [action_id]
+    #exclude_columns: [id]  # 不同步的列
+    auto_increment_columns: [id]
     # PG 数组/jsonb 列会转成 JSON 文本写入 MySQL 的 JSON/TEXT 列；bytea 默认写入 VARBINARY/BLOB。
     # 不想要的大字段用 exclude_columns 排除，例如：[big_bytea_col]
+    #skip_schema_check: true # MySQL 目标表若不存在，不报错，跳过此任务（仅用于测试）
+
+
+  - name: task_signal_sniper_hits
+    source: pg_src
+    target: mysql_tgt
+    table: signal_sniper_hits                   # PG 表名：加了双引号建表时按原大小写写，未加引号建表时是全小写
+    target_table: signal_sniper_hits            # MySQL 目标表（缺省 = 源表名）
+    org_code: "DA003"
+    primary_key: [batch_id, symbol]   # 目标表 id 为自增列会被自动跳过，不能用作主键；用业务键 (batch_id, symbol)，目标表已建唯一索引 uk_sniper_hits_batch_symbol
+    #where: "org_code = ${org_code}"   # 条件模板写 PG 实际列名；模板里写大写 col 时，仅当能唯一匹配源列才会回退
+    #column_mapping:                 # {目标列: 源列}：目标列名在 MySQL 里，源列名在 PG 里
+    #  source_id: id
+    extra_columns:
+      inst_cde: $org_code             # 机构码：写入本次任务的 org_code（与上面的 column_mapping 二选一，见 README）
+      run_dt: $run_dt                 # 同步日期：取目标数据库（MySQL）当前时间
+    #exclude_columns: [depth_levels]  # 不同步的列：写列名（不是 $列名）；单列 [col]，多列 [col1, col2]
+    #exclude_columns: [id]  # 不同步的列
+    #auto_increment_columns: [id]
+    # PG 数组/jsonb 列会转成 JSON 文本写入 MySQL 的 JSON/TEXT 列；bytea 默认写入 VARBINARY/BLOB。
+    # 不想要的大字段用 exclude_columns 排除，例如：[big_bytea_col]
+    #skip_schema_check: true # MySQL 目标表若不存在，不报错，跳过此任务（仅用于测试）
 
 # ---- 邮件告警（失败时发送；成功默认不发，skip 模式有跳过批次时发汇总）
 alert:
